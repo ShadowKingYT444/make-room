@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+adb="$(command -v adb || true)"
+if [ -z "$adb" ]; then adb=.tools/platform-tools/adb; fi
+if [ ! -x "$adb" ]; then
+    echo 'Install Android SDK Platform-Tools, then run ./phone again.' >&2
+    exit 1
+fi
+port="${PORT:-8765}"
+if [ "${1:-}" = disconnect ]; then
+    exec "$adb" reverse --remove "tcp:$port"
+fi
+curl -fsS "http://127.0.0.1:$port/api/demo" >/dev/null || { echo 'Start ./run first.'; exit 1; }
+"$adb" devices
+if [ "$("$adb" get-state 2>/dev/null || true)" != device ]; then
+    echo 'Connect one Android device with USB debugging authorized on its unlocked screen.' >&2
+    exit 1
+fi
+"$adb" reverse "tcp:$port" "tcp:$port"
+"$adb" shell am start -a android.intent.action.VIEW -d "http://127.0.0.1:$port/"

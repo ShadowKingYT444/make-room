@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Build a signed local debug APK with Android's standalone SDK tools.
+set -euo pipefail
+cd "$(dirname "$0")"
+case "${1:-}" in
+    ""|--skip-web) ;;
+    *) echo "Usage: ./build-apk [--skip-web]" >&2; exit 2 ;;
+esac
+mkdir -p .tools
+work="$(mktemp -d "$PWD/.tools/build.XXXXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+# Prefer explicit SDK and JDK overrides. On Linux x64, bootstrap missing tools
+# inside this project without changing the machine's Java or Android setup.
+fetch() {
+    local url="$1" checksum="$2" file="$3"
+    curl -fsSL --retry 3 "$url" -o "$file"
+    printf '%s  %s\n' "$checksum" "$file" | sha256sum --check
+}
+
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+platform="$PWD/.tools/android-36/android.jar"
+tools="$PWD/.tools/android-16"
+if [[ -n "$sdk" ]]; then
+    [[ ! -f "$sdk/platforms/android-36/android.jar" ]] || platform="$sdk/platforms/android-36/android.jar"
+    [[ ! -x "$sdk/build-tools/36.0.0/aapt2" ]] || tools="$sdk/build-tools/36.0.0"
+fi
+export JAVA_HOME="${JAVA_HOME:-$PWD/.tools/jdk}"
+if [[ ! -x "$JAVA_HOME/bin/javac" || ! -f "$platform" || ! -x "$tools/aapt2" ]]; then
+    if [[ "$(uname -sm)" != "Linux x86_64" ]]; then
+        echo "Set JAVA_HOME and ANDROID_HOME for JDK 21, platform 36 and build-tools 36.0.0." >&2
+        exit 1
+    fi
+    if [[ ! -x "$JAVA_HOME/bin/javac" ]]; then
+        if [[ "$JAVA_HOME" != "$PWD/.tools/jdk" ]]; then
+            echo "JAVA_HOME must point to a JDK." >&2
+            exit 1
+        fi
+        echo "Downloading Eclipse Temurin JDK 21"
+        fetch "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz" \
+            bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e "$work/jdk.tar.gz"
+        mkdir "$work/jdk"
+        tar -xzf "$work/jdk.tar.gz" --strip-components=1 -C "$work/jdk"
+        mv "$work/jdk" .tools/
+    fi
+    if [[ ! -f "$platform" ]]; then
+        echo "Downloading Android platform 36"
+        fetch "https://dl.google.com/android/repository/platform-36_r02.zip" \
+            37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e "$work/platform.zip"
+        unzip -q "$work/platform.zip" -d "$work"
+        mv "$work/android-36" .tools/
+    fi
+    if [[ ! -x "$tools/aapt2" ]]; then
+        echo "Downloading Android build tools 36.0.0"
+        fetch "https://dl.google.com/android/repository/build-tools_r36_linux.zip" \
+            5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b "$work/build-tools.zip"
+        unzip -q "$work/build-tools.zip" -d "$work"
+        mv "$work/android-16" .tools/
+    fi
+fi
+export PATH="$JAVA_HOME/bin:$PATH"
+
+if [[ "${1:-}" != --skip-web ]]; then
+    [[ -x node_modules/.bin/vite ]] || npm ci --no-audit --no-fund
+    npm run build -- --base=./
+fi
+if [[ ! -f dist/index.html ]]; then
+    echo "Missing dist/index.html. Run ./build-apk without --skip-web." >&2
+    exit 1
+fi
+
+mkdir "$work/generated" "$work/classes" "$work/dex"
+# The offline sample: one long take and two shorter edits of it.
+mkdir -p "$work/assets/samples"
+cp -r dist/. "$work/assets/"
+cp "demo/Aqua Coast.mp4" "$work/assets/samples/1.mp4"
+cp "demo/Coast - Opening.mp4" "$work/assets/samples/2.mp4"
+cp "demo/Coast - Ending.mp4" "$work/assets/samples/3.mp4"
+res=()
+srcdirs=(android/src)
+if [[ "${MAKEROOM_TEST_APK:-0}" == 1 ]]; then
+    res+=(--debug-mode)
+    srcdirs+=(android/test)
+fi
+if [[ -d android/res ]] && [[ -n "$(find android/res -type f -print -quit)" ]]; then
+    "$tools/aapt2" compile --dir android/res -o "$work/res.zip"
+    res+=("$work/res.zip")
+fi
+"$tools/aapt2" link -I "$platform" --manifest android/AndroidManifest.xml \
+    --min-sdk-version 30 --target-sdk-version 36 --version-code 4 --version-name 1.3 \
+    --java "$work/generated" -A "$work/assets" -o "$work/app.apk" "${res[@]}"
+sources=()
+while IFS= read -r -d '' src; do sources+=("$src"); done < <(find "${srcdirs[@]}" "$work/generated" -name '*.java' -print0)
+javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" \
+    -d "$work/classes" "${sources[@]}"
+jar --create --file "$work/classes.jar" -C "$work/classes" .
+"$tools/d8" --min-api 30 --lib "$platform" --output "$work/dex" "$work/classes.jar"
+(cd "$work/dex" && zip -q -0 ../app.apk classes*.dex)
+"$tools/zipalign" -P 16 4 "$work/app.apk" "$work/aligned.apk"
+
+# Retaining this debug keystore lets adb install -r update the app in place.
+key="$PWD/.tools/debug.keystore"
+if [[ ! -f "$key" ]]; then
+    (umask 077 && keytool -genkeypair -keystore "$key" -storepass android -keypass android \
+        -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+        -dname "CN=Make Room Debug,O=Android,C=US" -noprompt)
+fi
+"$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
+    --ks-pass pass:android --v4-signing-enabled false \
+    --out "$work/MakeRoom.apk" "$work/aligned.apk"
+"$tools/apksigner" verify --verbose "$work/MakeRoom.apk"
+"$tools/zipalign" -c -P 16 4 "$work/MakeRoom.apk"
+mv -f "$work/MakeRoom.apk" MakeRoom.apk
+echo "Built $PWD/MakeRoom.apk"

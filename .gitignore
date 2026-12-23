@@ -1,0 +1,13 @@
+.venv/
+.tools/
+.cache/
+dist/
+node_modules/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+*.log
+
+/MakeRoom.apk
+/android/build/

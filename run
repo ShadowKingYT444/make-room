@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+  echo 'Make Room requires FFmpeg and ffprobe.' >&2
+  exit 1
+fi
+if [ ! -x .venv/bin/uvicorn ]; then
+  uv venv -p 3.13
+  uv pip install -r requirements.txt
+fi
+if [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
+if [ ! -e dist/index.html ] || [ -n "$(find web public index.html package-lock.json -newer dist/index.html -print -quit)" ]; then npm run build; fi
+export OPENBLAS_NUM_THREADS=1
+exec .venv/bin/uvicorn room.app:app --host 127.0.0.1 --port "${PORT:-8765}" --no-access-log
