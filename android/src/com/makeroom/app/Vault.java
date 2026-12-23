@@ -248,12 +248,14 @@ final class Vault {
                         app.status(comparison,(offset+92)/divisor);
                         try{
                             stat=LastCopy.compareEncoding(app,v.uri,Uri.fromFile(dest),v.duration,app.cancel);
-                        }catch(Exception fallback){
+                        }catch(LastCopy.Mismatch wrong){
+                            throw wrong;
+                        }catch(Exception unreadable){
                             check();
                             stat=score(r,dest,v.duration);
                         }
                         if(app.dev)android.util.Log.i("MakeRoom","Quality "+stat);
-                        require(stat.getDouble("quality")>=.9,"The smaller copy didn’t match closely enough. Keeping original.");
+                        require(stat.getBoolean("close"),"The smaller copy didn’t match closely enough. Keeping original.");
                         made+=dest.length();
                         options.put(stat.put("key",k).put("crf",1).put("size",dest.length()));
                         versions.put(k,dest);
@@ -276,28 +278,29 @@ final class Vault {
         }catch(Exception e){clear();throw e;}
     }
     JSONObject score(MediaMetadataRetriever original,File dest,double duration)throws Exception{
-        double worst=-1,when=0;
+        byte[][] x=new byte[7][],y=new byte[7][];
+        long[] times=new long[7];
+        int w=1;
         try(MediaMetadataRetriever compressed=new MediaMetadataRetriever()){
             compressed.setDataSource(dest.getAbsolutePath());
             for(int i=0;i<7;i++){
                 check();
-                long t=(long)(duration*(i+.5)*1000000/7);
-                Bitmap a=original.getScaledFrameAtTime(t,MediaMetadataRetriever.OPTION_CLOSEST,128,128);
-                Bitmap b=compressed.getScaledFrameAtTime(t,MediaMetadataRetriever.OPTION_CLOSEST,128,128);
-                if(a==null||b==null){if(a!=null)a.recycle();if(b!=null)b.recycle();continue;}
-                int w=Math.min(a.getWidth(),b.getWidth()),h=Math.min(a.getHeight(),b.getHeight());
-                int[] x=new int[w*h],y=new int[w*h];
-                a.getPixels(x,0,w,0,0,w,h);b.getPixels(y,0,w,0,0,w,h);
-                a.recycle();b.recycle();
-                double sum=0;
-                for(int p=0;p<x.length;p++)for(int s=0;s<=16;s+=8)
-                    sum+=Math.abs(((x[p]>>s)&255)-((y[p]>>s)&255));
-                double delta=sum/(x.length*765.);
-                if(delta>worst){worst=delta;when=t/1e6;}
+                times[i]=(long)(duration*(i+.5)*1000000/7);
+                Bitmap a=original.getScaledFrameAtTime(times[i],MediaMetadataRetriever.OPTION_CLOSEST,128,128);
+                Bitmap b=compressed.getScaledFrameAtTime(times[i],MediaMetadataRetriever.OPTION_CLOSEST,128,128);
+                if(a!=null){w=a.getWidth();x[i]=gray(a);}
+                if(b!=null)y[i]=gray(b);
             }
         }
-        require(worst>=0,"Cannot compare the new video. Keeping original.");
-        return new JSONObject().put("quality",Math.min(.999999,1-worst)).put("worst",when);
+        return LastCopy.match(x,y,times,w);
+    }
+    private static byte[] gray(Bitmap b){
+        int[] p=new int[b.getWidth()*b.getHeight()];
+        b.getPixels(p,0,b.getWidth(),0,0,b.getWidth(),b.getHeight());
+        b.recycle();
+        byte[] out=new byte[p.length];
+        for(int i=0;i<p.length;i++)out[i]=(byte)((77*(p[i]>>16&255)+150*(p[i]>>8&255)+29*(p[i]&255))>>8);
+        return out;
     }
     JSONObject review(Set<String> remove)throws Exception{
         require(batch.keySet().containsAll(remove),"Select videos from this plan.");

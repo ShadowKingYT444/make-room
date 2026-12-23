@@ -325,21 +325,58 @@ public final class LastCopy {
         } finally {
             reader.join();
         }
-        long largest = -1, when = 0;
+        return match(a, b, times, 128);
+    }
+
+    /** The copy is wrong, as opposed to a phone that could not read it. No second opinion is allowed. */
+    static final class Mismatch extends IOException {
+        Mismatch(String message) { super(message); }
+    }
+
+    /**
+     * How well gray pictures of a copy follow those of its original. The average difference alone hides
+     * a black copy of a dark video and a small subject that froze, so "close" also limits the worst
+     * 8 x 8 block and how far the light and dark areas may drift, measured on block averages.
+     * The limits come from good and deliberately broken copies, bright, dark and grainy.
+     */
+    static JSONObject match(byte[][] a, byte[][] b, long[] times, int width) throws Exception {
+        double worst = -1, block = 0, follow = 1, drift = 0;
+        long when = 0;
         int compared = 0;
-        for (int i = 0; i < times.length; i++) {
-            if (a[i] == null || b[i] == null) continue;
-            long delta = 0;
-            for (int j = 0; j < a[i].length; j++) delta += Math.abs((a[i][j] & 255) - (b[i][j] & 255));
-            if (delta > largest) {
-                largest = delta;
-                when = times[i];
+        for (int i = 0; i < a.length; i++) {
+            if (a[i] == null) continue;
+            if (b[i] == null || a[i].length != b[i].length) throw new Mismatch("The smaller copy is incomplete. Keeping original.");
+            int n = a[i].length, across = (width + 7) / 8, down = (n / width + 7) / 8;
+            double[] apart = new double[across * down], first = new double[apart.length], second = new double[apart.length];
+            int[] sizes = new int[apart.length];
+            double sum = 0, x = 0, y = 0, xx = 0, yy = 0, xy = 0;
+            for (int p = 0; p < n; p++) {
+                int u = a[i][p] & 255, v = b[i][p] & 255, tile = p / width / 8 * across + p % width / 8;
+                apart[tile] += Math.abs(u - v);
+                first[tile] += u;
+                second[tile] += v;
+                sizes[tile]++;
+                sum += Math.abs(u - v);
             }
+            // Compare block averages, so grain that the encoder smooths away does not count against a copy.
+            int m = apart.length;
+            for (int t = 0; t < m; t++) {
+                block = Math.max(block, apart[t] / sizes[t]);
+                double u = first[t] / sizes[t], v = second[t] / sizes[t];
+                x += u; y += v; xx += u * u; yy += v * v; xy += u * v;
+            }
+            double spread = xx / m - x / m * (x / m), other = yy / m - y / m * (y / m), shared = xy / m - x / m * (y / m);
+            drift = Math.max(drift, (spread + other - 2 * shared) / (8 + .01 * spread));
+            // Under one gray level of contrast there is nothing to follow.
+            if (spread > 1) follow = Math.min(follow, other <= 1e-9 ? 0 : shared / Math.sqrt(spread * other));
+            if (sum / n > worst) { worst = sum / n; when = times[i]; }
             compared++;
         }
-        if (compared * 3 < times.length * 2 || largest < 0) throw new IOException("Too few aligned samples.");
-        return new JSONObject().put("quality", Math.min(.999999, 1 - largest / (128. * 72. * 255.)))
-                .put("worst", when / 1000000.);
+        if (compared * 3 < a.length * 2) throw new IOException("Too few aligned samples.");
+        double quality = Math.min(.999999, 1 - worst / 255);
+        return new JSONObject().put("quality", quality).put("worst", when / 1000000.)
+                .put("block", block / 255).put("follow", follow).put("drift", drift)
+                .put("close", quality >= .9 && block / 255 <= .15 && follow >= .8 && drift <= 1);
     }
 
     /** The first picture at or after each time. Seeks once per window and decodes only up to its end. */
