@@ -6,7 +6,7 @@ Your phone holds the same moment several times: the long take, the trim, the cop
 
 <img src="docs/last-copy.jpg" width="300" alt="Make Room showing that four seconds exist only in one video">
 
-Orange means footage that exists nowhere else. It is the only color the app uses.
+Orange marks footage that exists nowhere else, and yellow marks sound that does. Everything else in the app is black, white and gray.
 
 ## Android app
 
@@ -70,7 +70,7 @@ The physical Samsung test identified both expected two-second gaps and wrote two
 
 Protected videos can be compared but not removed. To remove one, tap **Unlock** in Last Copy and confirm. This unlocks that single video. Favorites stay locked.
 
-The 1.2 phone test used three demo clips copied into the gallery. Find repeats grouped the long take with its first cut. Last Copy found the seven seconds that only the long take had, saved them as a clip with the right capture date, and still offered to finish the cleanup after the app was closed. Android then moved the long take to Trash and deleted it after a second confirmation. Stopping a 500 MB goal early kept the copy that was ready. The 1.3 phone test repeated this with a new video that had to be unlocked first, up to the move to Trash.
+The 1.2 phone test used three demo clips copied into the gallery. Find repeats grouped the long take with its first cut. Last Copy found the seven seconds that only the long take had, saved them as a clip with the right capture date, and still offered to finish the cleanup after the app was closed. Android then moved the long take to Trash and deleted it after a second confirmation. Stopping a 500 MB goal early kept the copy that was ready. The 1.3 phone test repeated the whole flow with a new video that had to be unlocked first, through to the permanent delete.
 
 ## Desktop browser edition
 

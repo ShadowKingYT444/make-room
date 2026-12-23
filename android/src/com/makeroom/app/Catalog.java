@@ -85,6 +85,11 @@ final class Catalog {
             uri = Uri.fromFile(file);
         }
 
+        /** Android can hand an old row number to a different video, so an unlock names the exact file. */
+        String identity() {
+            return id + "|" + size + "|" + modified + "|" + taken;
+        }
+
         long captureTime() {
             return taken > 0 ? taken : Math.max(added, modified);
         }
@@ -118,12 +123,14 @@ final class Catalog {
 
     /** The person chose this one recent video by hand. Favorites and every other recent video stay locked. */
     synchronized void unlock(String id) throws Exception {
-        if (!items.containsKey(id)) throw new IOException("This video is no longer in the library.");
+        Clip chosen = items.get(id);
+        if (chosen == null) throw new IOException("This video is no longer in the library.");
         SharedPreferences prefs = activity.getSharedPreferences("video_safety", Context.MODE_PRIVATE);
         Set<String> unlocked = new HashSet<>(prefs.getStringSet("unlocked", Collections.emptySet()));
-        unlocked.add(id);
+        unlocked.add(chosen.identity());
         if (!prefs.edit().putStringSet("unlocked", unlocked).commit()) throw new IOException("Could not unlock this video.");
         scan();
+        if (!items.containsKey(id)) throw new IOException("This video is no longer in the library.");
         if (items.get(id).locked) throw new IOException("This is a favorite. Remove the favorite in your gallery first.");
     }
 
@@ -165,7 +172,7 @@ final class Catalog {
         JSONArray rows = new JSONArray();
         int count = 0;
         for (Clip clip : clips) {
-            clip.locked |= recent.contains(clip.id) && !unlocked.contains(clip.id);
+            clip.locked |= recent.contains(clip.id) && !unlocked.contains(clip.identity());
             if (clip.locked) count++;
             if (snapshot.put(clip.id, clip) != null)
                 throw new IOException("Two video volumes reported the same ID. Refresh the library.");
